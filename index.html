@@ -25,9 +25,10 @@
 </head>
 <body>
     <div id="app">
-        <div class="h-screen flex items-center justify-center flex-col">
+        <div class="h-screen flex items-center justify-center flex-col bg-black">
             <h1 class="text-6xl font-black italic mb-4">DREW.</h1>
-            <div class="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+            <div id="loader" class="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+            <p id="error-msg" class="text-red-500 mt-4 hidden text-xs uppercase tracking-widest">Configuration Error</p>
         </div>
     </div>
 
@@ -36,15 +37,24 @@
         import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, doc, setDoc, getDoc, collection, query, onSnapshot, updateDoc, increment, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-        const firebaseConfig = JSON.parse(__firebase_config);
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'drew-pro-v1';
+        let db, auth, appId;
+
+        // Safety check for Firebase config
+        try {
+            const firebaseConfig = JSON.parse(__firebase_config);
+            const app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+            appId = typeof __app_id !== 'undefined' ? __app_id : 'drew-pro-v1';
+        } catch (e) {
+            console.error("Firebase Init Error:", e);
+            document.getElementById('loader').classList.add('hidden');
+            document.getElementById('error-msg').classList.remove('hidden');
+        }
 
         let state = {
             screen: 'menu', 
-            gamePhase: 'drawing', // drawing, voting, results
+            gamePhase: 'drawing',
             username: localStorage.getItem('drew_name') || '',
             timer: 300,
             topic: 'Loading...',
@@ -53,32 +63,35 @@
             color: '#000000',
             size: 8,
             activeVoterIdx: 0,
-            myVote: 0,
-            points: 0
+            myVote: 0
         };
 
         const topics = ["Futuristic Shoes", "A Melting Clock", "Space Food", "Robot Pet", "Underwater City"];
 
         function render() {
             const root = document.getElementById('app');
+            if (!root) return;
+
             if (state.screen === 'menu') {
                 root.innerHTML = `
-                    <div class="h-screen flex flex-col items-center justify-center p-6 space-y-12">
+                    <div class="h-screen flex flex-col items-center justify-center p-6 space-y-12 bg-black">
                         <div class="text-center"><h1 class="text-8xl font-black italic">DREW.</h1></div>
                         <div class="uber-card p-8 w-full max-w-sm space-y-6">
-                            <input type="text" id="nameIn" placeholder="USERNAME" class="w-full bg-black border border-zinc-800 p-4 font-bold" value="${state.username}">
-                            <button onclick="window.join()" class="w-full bg-white text-black font-bold p-4 uppercase hover:bg-zinc-200">Enter Arena</button>
+                            <input type="text" id="nameIn" placeholder="USERNAME" class="w-full bg-black border border-zinc-800 p-4 font-bold text-white outline-none focus:border-blue-500" value="${state.username}">
+                            <button id="joinBtn" class="w-full bg-white text-black font-bold p-4 uppercase hover:bg-zinc-200 transition-colors">Enter Arena</button>
                         </div>
                     </div>`;
+                document.getElementById('joinBtn').onclick = window.join;
             } else if (state.gamePhase === 'drawing') {
                 root.innerHTML = renderDrawingScreen();
+                initCanvas();
             } else if (state.gamePhase === 'voting') {
                 root.innerHTML = renderVotingScreen();
             } else if (state.gamePhase === 'results') {
                 root.innerHTML = renderResultsScreen();
             }
-            lucide.createIcons();
-            if (state.screen === 'game' && state.gamePhase === 'drawing') initCanvas();
+            
+            if (typeof lucide !== 'undefined') lucide.createIcons();
         }
 
         function renderDrawingScreen() {
@@ -89,7 +102,7 @@
                         <button class="tool-btn ${state.tool === 'fill' ? 'active' : ''}" onclick="window.setT('fill')"><i data-lucide="paint-bucket"></i></button>
                         <button class="tool-btn ${state.tool === 'eraser' ? 'active' : ''}" onclick="window.setT('eraser')"><i data-lucide="eraser"></i></button>
                         <button class="tool-btn" onclick="window.clearC()"><i data-lucide="trash-2"></i></button>
-                        <input type="color" oninput="window.setC(this.value)" value="${state.color}" class="w-8 h-8 rounded-full bg-transparent p-0 border-0">
+                        <input type="color" oninput="window.setC(this.value)" value="${state.color}" class="w-8 h-8 rounded-full bg-transparent p-0 border-0 cursor-pointer">
                     </div>
                     <div class="flex-1 flex flex-col">
                         <div class="h-16 border-b border-zinc-900 flex items-center justify-between px-6">
@@ -101,7 +114,7 @@
                         </div>
                         <div class="h-16 border-t border-zinc-900 flex items-center px-6 space-x-4">
                             <span class="text-[10px] uppercase font-bold text-zinc-500">Size</span>
-                            <input type="range" min="1" max="50" value="${state.size}" oninput="window.setS(this.value)" class="flex-1 md:w-48">
+                            <input type="range" min="1" max="50" value="${state.size}" oninput="window.setS(this.value)" class="flex-1 md:w-48 accent-blue-600">
                         </div>
                     </div>
                     <div class="mobile-nav md:hidden">
@@ -115,12 +128,12 @@
 
         function renderVotingScreen() {
             const currentDrawing = state.players[state.activeVoterIdx];
-            const isMe = currentDrawing?.uid === auth.currentUser.uid;
+            const isMe = currentDrawing?.uid === auth.currentUser?.uid;
             return `
                 <div class="h-screen flex flex-col items-center justify-center p-4 bg-black">
                     <div class="text-center mb-4">
                         <h2 class="text-zinc-500 text-xs uppercase">Rating Player ${state.activeVoterIdx + 1} / ${state.players.length}</h2>
-                        <h1 class="text-2xl font-bold">${currentDrawing?.name}'s Creation</h1>
+                        <h1 class="text-2xl font-bold">${currentDrawing?.name || 'Artist'}'s Creation</h1>
                     </div>
                     <div class="uber-card p-2 max-w-[800px] w-full aspect-[4/3] bg-white">
                         <img src="${currentDrawing?.submission || ''}" class="w-full h-full object-contain">
@@ -128,7 +141,7 @@
                     <div class="mt-8 flex flex-col items-center space-y-4">
                         <div class="flex space-x-2">
                             ${[1, 2, 3, 4, 5].map(s => `
-                                <button onclick="window.castVote(${s})" class="star-btn w-12 h-12 rounded-full border border-zinc-800 flex items-center justify-center ${state.myVote === s ? 'bg-blue-600' : 'bg-zinc-900'} ${isMe ? 'opacity-20 pointer-events-none' : ''}">
+                                <button onclick="window.castVote(${s})" class="star-btn w-12 h-12 rounded-full border border-zinc-800 flex items-center justify-center ${state.myVote === s ? 'bg-blue-600 text-white' : 'bg-zinc-900 text-zinc-500'} ${isMe ? 'opacity-20 pointer-events-none' : ''}">
                                     <i data-lucide="star" class="${state.myVote >= s ? 'fill-current' : ''}"></i>
                                 </button>
                             `).join('')}
@@ -141,8 +154,8 @@
         function renderResultsScreen() {
             const sorted = [...state.players].sort((a, b) => (b.avgScore || 0) - (a.avgScore || 0));
             return `
-                <div class="h-screen flex flex-col items-center justify-center p-6 space-y-8">
-                    <h1 class="text-5xl font-black italic">WINNER: ${sorted[0]?.name}</h1>
+                <div class="h-screen flex flex-col items-center justify-center p-6 space-y-8 bg-black">
+                    <h1 class="text-5xl font-black italic">WINNER: ${sorted[0]?.name || 'Unknown'}</h1>
                     <div class="uber-card w-full max-w-2xl divide-y divide-zinc-800">
                         ${sorted.map((p, i) => `
                             <div class="p-4 flex items-center justify-between">
@@ -156,20 +169,24 @@
                             </div>
                         `).join('')}
                     </div>
-                    <button onclick="location.reload()" class="bg-white text-black font-bold px-8 py-3 rounded uppercase">New Round</button>
+                    <button onclick="location.reload()" class="bg-white text-black font-bold px-8 py-3 rounded uppercase hover:bg-zinc-200">New Round</button>
                 </div>`;
         }
 
-        // Logic Functions
         let canvas, ctx, isDrawing = false, lastX, lastY;
+
         function initCanvas() {
             const wrap = document.getElementById('canvas-wrapper');
             if (!wrap || canvas) return;
+            
             canvas = document.createElement('canvas');
             canvas.width = 800; canvas.height = 600;
             wrap.appendChild(canvas);
-            ctx = canvas.getContext('2d', { willReadFrequently: true });
-            ctx.fillStyle = "#fff"; ctx.fillRect(0,0,800,600);
+            ctx = canvas.getContext('2d', { redraw: true });
+            
+            // Fill initial white
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, 800, 600);
 
             const getXY = (e) => {
                 const r = canvas.getBoundingClientRect();
@@ -179,11 +196,29 @@
                 return [(cx - r.left) * sx, (cy - r.top) * sy];
             };
 
-            const start = (e) => { isDrawing = true; [lastX, lastY] = getXY(e); if(state.tool === 'fill') doFill(lastX, lastY); };
-            const move = (e) => { if(!isDrawing || state.tool === 'fill') return; const [x,y] = getXY(e); ctx.beginPath(); ctx.moveTo(lastX, lastY); ctx.lineTo(x,y); ctx.strokeStyle = state.tool === 'eraser' ? '#fff' : state.color; ctx.lineWidth = state.size; ctx.lineCap = 'round'; ctx.stroke(); [lastX, lastY] = [x,y]; };
+            const start = (e) => { 
+                isDrawing = true; 
+                [lastX, lastY] = getXY(e); 
+                if(state.tool === 'fill') doFill(lastX, lastY); 
+            };
+            const move = (e) => { 
+                if(!isDrawing || state.tool === 'fill') return; 
+                const [x,y] = getXY(e); 
+                ctx.beginPath(); 
+                ctx.moveTo(lastX, lastY); 
+                ctx.lineTo(x,y); 
+                ctx.strokeStyle = state.tool === 'eraser' ? '#ffffff' : state.color; 
+                ctx.lineWidth = state.size; 
+                ctx.lineCap = 'round'; 
+                ctx.lineJoin = 'round';
+                ctx.stroke(); 
+                [lastX, lastY] = [x,y]; 
+            };
             const stop = () => isDrawing = false;
 
-            canvas.addEventListener('mousedown', start); window.addEventListener('mousemove', move); window.addEventListener('mouseup', stop);
+            canvas.addEventListener('mousedown', start);
+            window.addEventListener('mousemove', move);
+            window.addEventListener('mouseup', stop);
             canvas.addEventListener('touchstart', (e) => { e.preventDefault(); start(e); }, {passive: false});
             canvas.addEventListener('touchmove', (e) => { e.preventDefault(); move(e); }, {passive: false});
         }
@@ -209,19 +244,29 @@
         }
 
         window.join = async () => {
-            state.username = document.getElementById('nameIn').value || "Guest";
+            const nameIn = document.getElementById('nameIn');
+            state.username = nameIn ? nameIn.value.trim() : "Artist";
             localStorage.setItem('drew_name', state.username);
-            if (typeof __initial_auth_token !== 'undefined') await signInWithCustomToken(auth, __initial_auth_token);
-            else await signInAnonymously(auth);
-            state.screen = 'game';
-            render();
-            sync();
+            
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                state.screen = 'game';
+                render();
+                sync();
+            } catch (err) {
+                console.error("Join Error:", err);
+            }
         };
 
         async function sync() {
+            if (!auth.currentUser) return;
             const uid = auth.currentUser.uid;
             const pRef = doc(db, 'artifacts', appId, 'public', 'data', 'players', uid);
-            await setDoc(pRef, { name: state.username, uid, submission: '', votes: [], score: 0 }, { merge: true });
+            await setDoc(pRef, { name: state.username, uid, submission: '', votes: 0, count: 0 }, { merge: true });
 
             onSnapshot(query(collection(db, 'artifacts', appId, 'public', 'data', 'players')), (snap) => {
                 state.players = snap.docs.map(d => d.data());
@@ -230,11 +275,11 @@
 
             onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'game', 'state'), async (snap) => {
                 const d = snap.data() || { timer: 300, topic: topics[0], phase: 'drawing' };
-                state.timer = d.timer; state.topic = d.topic; 
+                state.timer = d.timer; 
+                state.topic = d.topic; 
                 if (state.gamePhase !== d.phase) {
                     state.gamePhase = d.phase;
-                    if (d.phase === 'voting') {
-                        // Submit my drawing right before switching
+                    if (d.phase === 'voting' && canvas) {
                         const dataUrl = canvas.toDataURL('image/jpeg', 0.5);
                         await updateDoc(pRef, { submission: dataUrl });
                     }
@@ -246,8 +291,7 @@
                 if (state.gamePhase === 'drawing' && state.timer > 0) {
                     state.timer--;
                     if (state.timer === 0) {
-                        // In a real app, only one person (host) updates the DB. Here we just update DB to 'voting'
-                        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'game', 'state'), { timer: 0, topic: state.topic, phase: 'voting' }, { merge: true });
+                        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'game', 'state'), { phase: 'voting' }, { merge: true });
                     }
                 }
             }, 1000);
@@ -255,11 +299,10 @@
 
         window.castVote = async (stars) => {
             state.myVote = stars;
-            const targetUid = state.players[state.activeVoterIdx].uid;
-            const targetRef = doc(db, 'artifacts', appId, 'public', 'data', 'players', targetUid);
-            
-            // In this demo, we local-advance voting after 3 seconds or manual click
-            // Real apps would sync activeVoterIdx globally
+            const currentArtist = state.players[state.activeVoterIdx];
+            if (!currentArtist || currentArtist.uid === auth.currentUser?.uid) return;
+
+            const targetRef = doc(db, 'artifacts', appId, 'public', 'data', 'players', currentArtist.uid);
             await updateDoc(targetRef, { votes: increment(stars), count: increment(1) });
             
             setTimeout(() => {
@@ -267,8 +310,7 @@
                 if (state.activeVoterIdx < state.players.length - 1) {
                     state.activeVoterIdx++;
                 } else {
-                    // Everyone voted on everyone? Show results.
-                    state.players.forEach(p => p.avgScore = (p.votes || 0) / (p.count || 1));
+                    state.players.forEach(p => p.avgScore = p.count > 0 ? p.votes / p.count : 0);
                     state.gamePhase = 'results';
                 }
                 render();
@@ -276,12 +318,15 @@
         };
 
         window.setT = (t) => { state.tool = t; render(); };
-        window.setC = (c) => state.color = c;
-        window.setS = (s) => state.size = s;
-        window.clearC = () => { ctx.fillStyle="#fff"; ctx.fillRect(0,0,800,600); };
+        window.setC = (c) => { state.color = c; };
+        window.setS = (s) => { state.size = s; };
+        window.clearC = () => { if(ctx) { ctx.fillStyle="#ffffff"; ctx.fillRect(0,0,800,600); } };
         const fmtTime = (s) => `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
 
-        window.onload = () => render();
+        window.onload = () => {
+            // Delay render slightly to ensure everything is initialized
+            setTimeout(render, 100);
+        };
     </script>
 </body>
 </html>
